@@ -5,6 +5,7 @@
  */
 
 #include <QCoreApplication>
+#include <QDir>
 #include <QScopeGuard>
 #include <QSignalSpy>
 #include <QSocketNotifier>
@@ -127,6 +128,108 @@ private Q_SLOTS:
         QFile file(sentFile.toLocalFile());
         QVERIFY(file.exists());
         QCOMPARE(file.size(), 0);
+    }
+
+    void testSendUrl()
+    {
+        DeviceInfo deviceInfo = KdeConnectConfig::instance().deviceInfo();
+        TestDevice *device = new TestDevice(this, deviceInfo.id);
+
+        QVariantList args;
+        args << QVariant::fromValue(device) << QStringLiteral("share") << QStringList{PACKET_TYPE_SHARE_REQUEST} << QStringLiteral("document-send");
+        SharePlugin *plugin = new SharePlugin(device, args);
+
+        const QString url = QStringLiteral("https://example.com/share-target");
+        QVERIFY(plugin->metaObject()->invokeMethod(plugin, "shareUrl", Q_ARG(QString, url)));
+        QCOMPARE(device->getSentPackets(), 1);
+        NetworkPacket *packet = device->getLastPacket();
+        QVERIFY(packet);
+        QCOMPARE(packet->get<QString>(QStringLiteral("url")), url);
+    }
+
+    void testInvalidSharePayloads()
+    {
+        DeviceInfo deviceInfo = KdeConnectConfig::instance().deviceInfo();
+        TestDevice *device = new TestDevice(this, deviceInfo.id);
+
+        QVariantList args;
+        args << QVariant::fromValue(device) << QStringLiteral("share") << QStringList{PACKET_TYPE_SHARE_REQUEST} << QStringLiteral("document-send");
+        SharePlugin *plugin = new SharePlugin(device, args);
+
+        QTemporaryFile temporaryFile;
+        QVERIFY(temporaryFile.open());
+        const QString missingFilePath = temporaryFile.fileName();
+        temporaryFile.close();
+        QVERIFY(QFile::remove(missingFilePath));
+
+        const QStringList invalidPayloads{
+            QString(),
+            QStringLiteral("not a url"),
+            QUrl::fromLocalFile(missingFilePath).toString(),
+            QStringLiteral("javascript:alert(1)"),
+        };
+        QVERIFY(plugin->metaObject()->invokeMethod(plugin, "shareUrls", Q_ARG(QStringList, invalidPayloads)));
+        QCOMPARE(device->getSentPackets(), 0);
+    }
+
+    void testDuplicateShareUrls()
+    {
+        DeviceInfo deviceInfo = KdeConnectConfig::instance().deviceInfo();
+        TestDevice *device = new TestDevice(this, deviceInfo.id);
+
+        QVariantList args;
+        args << QVariant::fromValue(device) << QStringLiteral("share") << QStringList{PACKET_TYPE_SHARE_REQUEST} << QStringLiteral("document-send");
+        SharePlugin *plugin = new SharePlugin(device, args);
+
+        const QString url = QStringLiteral("https://example.com/duplicate");
+        const QStringList duplicateUrls{url, url};
+        QVERIFY(plugin->metaObject()->invokeMethod(plugin, "shareUrls", Q_ARG(QStringList, duplicateUrls)));
+        QCOMPARE(device->getSentPackets(), 1);
+        NetworkPacket *packet = device->getLastPacket();
+        QVERIFY(packet);
+        QCOMPARE(packet->get<QString>(QStringLiteral("url")), url);
+
+        TestDevice *fileDevice = new TestDevice(this, deviceInfo.id);
+        QVariantList fileArgs;
+        fileArgs << QVariant::fromValue(fileDevice) << QStringLiteral("share") << QStringList{PACKET_TYPE_SHARE_REQUEST} << QStringLiteral("document-send");
+        SharePlugin *filePlugin = new SharePlugin(fileDevice, fileArgs);
+
+        QTemporaryFile temp;
+        QVERIFY(temp.open());
+        temp.write("duplicate file");
+        temp.close();
+        const QStringList duplicateFiles{temp.fileName(), temp.fileName()};
+        QVERIFY(filePlugin->metaObject()->invokeMethod(filePlugin, "shareUrls", Q_ARG(QStringList, duplicateFiles)));
+        QCOMPARE(fileDevice->getSentPackets(), 1);
+        NetworkPacket *filePacket = fileDevice->getLastPacket();
+        QVERIFY(filePacket);
+        QVERIFY(filePacket->hasPayload());
+        QCOMPARE(filePacket->get<QString>(QStringLiteral("filename")), QFileInfo(temp.fileName()).fileName());
+    }
+
+    void testOpenFile()
+    {
+        DeviceInfo deviceInfo = KdeConnectConfig::instance().deviceInfo();
+        TestDevice *device = new TestDevice(this, deviceInfo.id);
+
+        QVariantList args;
+        args << QVariant::fromValue(device) << QStringLiteral("share") << QStringList{PACKET_TYPE_SHARE_REQUEST} << QStringLiteral("document-send");
+        SharePlugin *plugin = new SharePlugin(device, args);
+
+        QTemporaryFile temp;
+        temp.setAutoRemove(true);
+        QVERIFY(temp.open());
+        temp.write("kdeconnect open test");
+        temp.close();
+
+        QVERIFY(plugin->metaObject()->invokeMethod(plugin, "openFile", Q_ARG(QString, temp.fileName())));
+        QCOMPARE(device->getSentPackets(), 1);
+        NetworkPacket *packet = device->getLastPacket();
+        QVERIFY(packet);
+        QCOMPARE(packet->get<QString>(QStringLiteral("filename")), QFileInfo(temp.fileName()).fileName());
+        QCOMPARE(packet->get<bool>(QStringLiteral("open")), true);
+        QVERIFY(packet->hasPayload());
+        QCOMPARE(packet->payloadSize(), 20);
     }
 
     void testSslJobs()
