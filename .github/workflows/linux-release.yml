@@ -30,6 +30,7 @@ jobs:
           dnf -y install \
             cmake \
             ninja-build \
+            ccache \
             gcc-c++ \
             git \
             gettext \
@@ -50,22 +51,41 @@ jobs:
             qt6-* \
             kf6-* \
             kf6-kirigami-addons-devel \
-            pulseaudio-qt-devel \
+            pulseaudio-qt-qt6-devel \
             plasma-wayland-protocols-devel
 
+      - name: Restore compiler cache
+        uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: linux-ccache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('CMakeLists.txt','**/*.cmake','**/*.cpp','**/*.h','**/*.qml') }}
+          restore-keys: |
+            linux-ccache-${{ runner.os }}-${{ runner.arch }}-
+            linux-ccache-
+
       - name: Configure release build
+        env:
+          CCACHE_DIR: ${{ github.workspace }}/.ccache
         run: |
+          ccache --zero-stats
+          ccache --max-size=1G
           cmake -S . -B build \
             -G Ninja \
             -DBUILD_TESTING=ON \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_INSTALL_PREFIX=/usr \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             -DINSTALL_UFW_APPLICATION_RULE=OFF \
             -DWITH_PULSEAUDIO=ON \
             -DWITH_X11=ON
 
       - name: Build
-        run: cmake --build build --parallel 2
+        env:
+          CCACHE_DIR: ${{ github.workspace }}/.ccache
+        run: |
+          cmake --build build --parallel 2
+          ccache --show-stats
 
       - name: Run focused tests
         env:
