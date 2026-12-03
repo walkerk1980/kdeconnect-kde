@@ -38,6 +38,17 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
 
+      - name: Restore DNF download cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            /var/cache/dnf
+            /var/cache/libdnf5
+          key: linux-dnf-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/workflows/linux-release.yml') }}-fedora-${{ github.sha }}
+          restore-keys: |
+            linux-dnf-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/workflows/linux-release.yml') }}-
+            linux-dnf-${{ runner.os }}-${{ runner.arch }}-
+
       - name: Install build dependencies
         run: |
           dnf -y upgrade --refresh
