@@ -15,8 +15,6 @@ jobs:
   macos-release:
     runs-on: macos-latest
     timeout-minutes: 180
-    env:
-      CRAFT_ROOT: ${{ runner.temp }}/CraftRoot
 
     steps:
       - name: Checkout
@@ -35,14 +33,14 @@ jobs:
             https://invent.kde.org/packaging/craft/-/raw/master/setup/CraftBootstrap.py \
             -o "$RUNNER_TEMP/CraftBootstrap.py"
           python3 "$RUNNER_TEMP/CraftBootstrap.py" \
-            --prefix "$CRAFT_ROOT" \
+            --prefix "$RUNNER_TEMP/CraftRoot" \
             --branch master \
             --use-defaults
 
       - name: Build KDE Connect with Craft
         shell: bash
         run: |
-          source "$CRAFT_ROOT/craft/craftenv.sh"
+          source "$RUNNER_TEMP/CraftRoot/craft/craftenv.sh"
           craft --ignoreInstalled \
             --options "kde/applications/kdeconnect-kde.srcDir=$GITHUB_WORKSPACE" \
             kde/applications/kdeconnect-kde
@@ -50,14 +48,17 @@ jobs:
       - name: Package KDE Connect with Craft
         shell: bash
         run: |
-          source "$CRAFT_ROOT/craft/craftenv.sh"
+          source "$RUNNER_TEMP/CraftRoot/craft/craftenv.sh"
           craft --package \
             --options "kde/applications/kdeconnect-kde.srcDir=$GITHUB_WORKSPACE" \
             kde/applications/kdeconnect-kde
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          find "$RUNNER_TEMP/CraftRoot/tmp" -maxdepth 1 -type f \
+            -name 'kdeconnect-*' -exec cp {} "$GITHUB_WORKSPACE/dist/" \;
 
       - name: Upload macOS release artifacts
         uses: actions/upload-artifact@v4
         with:
           name: kdeconnect-macos
-          path: ${{ runner.temp }}/CraftRoot/tmp/kdeconnect-*
+          path: dist/kdeconnect-*
           if-no-files-found: error
