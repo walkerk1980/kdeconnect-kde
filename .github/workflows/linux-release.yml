@@ -2,6 +2,11 @@ name: Linux release build
 
 on:
   workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch, tag, commit SHA, or refs/pull/<number>/head"
+        required: false
+        default: master
 
 permissions:
   contents: read
@@ -16,6 +21,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
 
       - name: Install build dependencies
         run: |
