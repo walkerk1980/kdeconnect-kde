@@ -1,0 +1,100 @@
+name: Linux release build
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch, tag, commit SHA, or refs/pull/<number>/head"
+        required: false
+        default: master
+
+permissions:
+  contents: read
+
+jobs:
+  linux-release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    container:
+      image: fedora:latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Install build dependencies
+        run: |
+          dnf -y upgrade --refresh
+          dnf -y install \
+            cmake \
+            ninja-build \
+            gcc-c++ \
+            git \
+            gettext \
+            extra-cmake-modules \
+            openssl-devel \
+            dbus-devel \
+            wayland-devel \
+            wayland-protocols-devel \
+            libxkbcommon-devel \
+            libX11-devel \
+            libXext-devel \
+            libXtst-devel \
+            libfakekey-devel \
+            libei-devel \
+            libevdev-devel \
+            pulseaudio-libs-devel \
+            pkgconf-pkg-config \
+            qt6-* \
+            kf6-* \
+            kf6-kirigami-addons-devel \
+            pulseaudio-qt-devel \
+            plasma-wayland-protocols-devel
+
+      - name: Configure release build
+        run: |
+          cmake -S . -B build \
+            -G Ninja \
+            -DBUILD_TESTING=ON \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX=/usr \
+            -DINSTALL_UFW_APPLICATION_RULE=OFF \
+            -DWITH_PULSEAUDIO=ON \
+            -DWITH_X11=ON
+
+      - name: Build
+        run: cmake --build build --parallel 2
+
+      - name: Run focused tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          ctest --test-dir build \
+            -R '^(sendfiletest|pluginloadtest|notificationstest)$' \
+            --output-on-failure
+
+      - name: Stage install tree
+        run: |
+          rm -rf release
+          cmake --install build --prefix "$PWD/release/usr"
+          cat > release/BUILD_INFO.txt <<EOF
+          KDE Connect Linux release build
+          Ref: ${GITHUB_SHA}
+          Run: ${GITHUB_RUN_ID}
+          Source: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/commit/${GITHUB_SHA}
+          EOF
+
+      - name: Create release archive
+        run: |
+          tar -C release -czf \
+            "kdeconnect-linux-x86_64-${GITHUB_SHA}.tar.gz" \
+            usr BUILD_INFO.txt
+
+      - name: Upload Linux release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: kdeconnect-linux-x86_64
+          path: kdeconnect-linux-x86_64-*.tar.gz
+          if-no-files-found: error

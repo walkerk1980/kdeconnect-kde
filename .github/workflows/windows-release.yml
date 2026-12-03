@@ -1,0 +1,64 @@
+name: Windows release build
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch, tag, commit SHA, or refs/pull/<number>/head"
+        required: false
+        default: master
+
+permissions:
+  contents: read
+
+jobs:
+  windows-release:
+    runs-on: windows-latest
+    timeout-minutes: 180
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Set up Python
+        id: python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Bootstrap KDE Craft
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade certifi
+          Invoke-WebRequest `
+            -Uri "https://raw.githubusercontent.com/KDE/craft/master/setup/install_craft.ps1" `
+            -OutFile "$env:RUNNER_TEMP\install_craft.ps1"
+          & "$env:RUNNER_TEMP\install_craft.ps1" `
+            -installRoot "C:\CraftRoot" `
+            -python "${{ steps.python.outputs.python-path }}" `
+            -useDefaults
+
+      - name: Build KDE Connect with Craft
+        shell: pwsh
+        run: |
+          & "C:\CraftRoot\craft\craftenv.ps1"
+          craft --ignoreInstalled `
+            --options "kde/applications/kdeconnect-kde.srcDir=$env:GITHUB_WORKSPACE" `
+            kde/applications/kdeconnect-kde
+
+      - name: Package KDE Connect with Craft
+        shell: pwsh
+        run: |
+          & "C:\CraftRoot\craft\craftenv.ps1"
+          craft --package `
+            --options "kde/applications/kdeconnect-kde.srcDir=$env:GITHUB_WORKSPACE" `
+            kde/applications/kdeconnect-kde
+
+      - name: Upload Windows release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: kdeconnect-windows
+          path: C:\CraftRoot\tmp\kdeconnect-*
+          if-no-files-found: error
