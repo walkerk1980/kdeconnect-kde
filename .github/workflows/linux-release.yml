@@ -7,9 +7,23 @@ on:
         description: "Branch, tag, commit SHA, or refs/pull/<number>/head"
         required: false
         default: master
+      release_tag:
+        description: "GitHub Release tag (defaults to linux-<short SHA>)"
+        required: false
+        default: ""
+      draft:
+        description: "Create the GitHub Release as a draft"
+        required: false
+        type: boolean
+        default: false
+      prerelease:
+        description: "Mark the GitHub Release as a prerelease"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   linux-release:
@@ -24,6 +38,17 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
 
+      - name: Restore DNF download cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            /var/cache/dnf
+            /var/cache/libdnf5
+          key: linux-dnf-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/workflows/linux-release.yml') }}-fedora-${{ github.sha }}
+          restore-keys: |
+            linux-dnf-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/workflows/linux-release.yml') }}-
+            linux-dnf-${{ runner.os }}-${{ runner.arch }}-
+
       - name: Install build dependencies
         run: |
           dnf -y upgrade --refresh
@@ -31,6 +56,7 @@ jobs:
             cmake \
             ninja-build \
             ccache \
+            gh \
             gcc-c++ \
             git \
             gettext \
@@ -107,10 +133,11 @@ jobs:
           EOF
 
       - name: Create release archive
+        id: archive
         run: |
-          tar -C release -czf \
-            "kdeconnect-linux-x86_64-${GITHUB_SHA}.tar.gz" \
-            usr BUILD_INFO.txt
+          archive="kdeconnect-linux-x86_64-${GITHUB_SHA}.tar.gz"
+          tar -C release -czf "$archive" usr BUILD_INFO.txt
+          echo "archive=$archive" >> "$GITHUB_OUTPUT"
 
       - name: Upload Linux release artifact
         uses: actions/upload-artifact@v4
@@ -118,3 +145,32 @@ jobs:
           name: kdeconnect-linux-x86_64
           path: kdeconnect-linux-x86_64-*.tar.gz
           if-no-files-found: error
+
+      - name: Publish GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG_INPUT: ${{ inputs.release_tag }}
+          RELEASE_DRAFT: ${{ inputs.draft }}
+          RELEASE_PRERELEASE: ${{ inputs.prerelease }}
+          ARCHIVE: ${{ steps.archive.outputs.archive }}
+        run: |
+          tag="${RELEASE_TAG_INPUT:-linux-${GITHUB_SHA:0:12}}"
+          release_args=()
+          if [[ "$RELEASE_DRAFT" == "true" ]]; then
+            release_args+=(--draft)
+          fi
+          if [[ "$RELEASE_PRERELEASE" == "true" ]]; then
+            release_args+=(--prerelease)
+          fi
+
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" "$ARCHIVE" --clobber
+          else
+            gh release create "$tag" "$ARCHIVE" \
+              --target "$GITHUB_SHA" \
+              --title "Linux KDE Connect ${GITHUB_SHA:0:12}" \
+              --notes "Automated Linux build and test release for ${GITHUB_SHA}" \
+              "${release_args[@]}"
+          fi
