@@ -25,13 +25,13 @@ public:
     /// Helper method, QDBus won't recognize QUrl
     Q_SCRIPTABLE void shareUrl(const QString &url)
     {
-        shareUrl(QUrl(url), false);
+        shareUrl(QUrl(url, QUrl::StrictMode), false);
     }
     Q_SCRIPTABLE void shareUrls(const QStringList &urls);
     Q_SCRIPTABLE void shareText(const QString &text);
     Q_SCRIPTABLE void openFile(const QString &file)
     {
-        shareUrl(QUrl(file), true);
+        shareUrl(QUrl(file, QUrl::StrictMode), true);
     }
 
     void receivePacket(const NetworkPacket &np) override;

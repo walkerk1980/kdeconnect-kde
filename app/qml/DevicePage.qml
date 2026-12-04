@@ -18,6 +18,45 @@ Kirigami.ScrollablePage {
     property QtObject currentDevice
     title: currentDevice.name
 
+    property string shareDropStatus: ""
+    property int shareDropStatusType: Kirigami.MessageType.Information
+
+    readonly property bool shareDropEligible:
+        sharePlugin.loaded && root.currentDevice && root.currentDevice.isPaired && root.currentDevice.isReachable
+
+    function isShareablePayload(url) {
+        if (!url) {
+            return false
+        }
+        const text = typeof url.toString === "function" ? url.toString() : String(url)
+        if (text.length === 0) {
+            return false
+        }
+        if (text.startsWith("file:")) {
+            return text.length > "file:".length
+        }
+        const schemeMatch = /^([A-Za-z][A-Za-z0-9+.-]*):/.exec(text)
+        const scheme = schemeMatch ? schemeMatch[1].toLowerCase() : ""
+        return scheme === "http" || scheme === "https" || scheme === "mailto"
+    }
+
+    function uniqueSharePayloads(urls) {
+        const payloads = []
+        const seen = new Set()
+        urls.forEach(url => {
+            if (!root.isShareablePayload(url)) {
+                return
+            }
+            const text = typeof url.toString === "function" ? url.toString() : String(url)
+            const key = text.startsWith("file:") ? "file:" + text : "url:" + text
+            if (!seen.has(key)) {
+                seen.add(key)
+                payloads.push(url)
+            }
+        })
+        return payloads
+    }
+
     BatteryInfo {
         id: batteryInfo
         device: root.currentDevice
@@ -74,6 +113,14 @@ Kirigami.ScrollablePage {
 
     ListView {
         id: pluginsListView
+
+        header: Kirigami.InlineMessage {
+            width: pluginsListView.width
+            visible: root.shareDropStatus.length > 0
+            position: Kirigami.InlineMessage.Header
+            type: root.shareDropStatusType
+            text: root.shareDropStatus
+        }
 
         section.property: "section"
         section.delegate: Kirigami.ListSectionHeader {
@@ -322,12 +369,41 @@ Kirigami.ScrollablePage {
             id: dropArea
             parent: pluginsListView
             anchors.fill: parent
-            enabled: sharePlugin.loaded
-            onEntered: drag => drag.accepted = drag.hasUrls
+            enabled: root.shareDropEligible
+            onEntered: drag => {
+                root.shareDropStatus = ""
+                drag.accepted = root.shareDropEligible && drag.hasUrls && root.uniqueSharePayloads(drag.urls).length > 0
+            }
+            onExited: {
+                root.shareDropStatus = ""
+            }
             onDropped: drop => {
-                fileDialog.shareIface.shareUrls(drop.urls)
+                if (!root.shareDropEligible || !drop.hasUrls) {
+                    root.shareDropStatusType = Kirigami.MessageType.Error
+                    root.shareDropStatus = i18nd("kdeconnect-app", "This device cannot accept shared payloads.")
+                    drop.accepted = false
+                    return
+                }
+
+                const payloads = root.uniqueSharePayloads(drop.urls)
+                if (payloads.length === 0) {
+                    root.shareDropStatusType = Kirigami.MessageType.Error
+                    root.shareDropStatus = i18nd("kdeconnect-app", "Unsupported or invalid drop payload.")
+                    drop.accepted = false
+                    return
+                }
+
+                fileDialog.shareIface.shareUrls(payloads.map(url => url.toString()))
+                root.shareDropStatusType = Kirigami.MessageType.Positive
+                root.shareDropStatus = i18ndp("kdeconnect-app", "Shared 1 payload.", "Shared %1 payloads.", payloads.length).arg(payloads.length)
                 drop.accept(Qt.CopyAction)
             }
+        }
+
+        Kirigami.PlaceholderMessage {
+            text: i18nd("kdeconnect-app", "The Share plugin is unavailable.")
+            anchors.centerIn: parent
+            visible: root.currentDevice && root.currentDevice.isPaired && root.currentDevice.isReachable && !sharePlugin.loaded
         }
 
         Kirigami.PlaceholderMessage {

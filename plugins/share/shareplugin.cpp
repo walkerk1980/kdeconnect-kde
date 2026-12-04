@@ -10,8 +10,10 @@
 #include <QDateTime>
 #include <QDesktopServices>
 #include <QDir>
+#include <QFileInfo>
 #include <QMimeData>
 #include <QProcess>
+#include <QSet>
 #include <QStandardPaths>
 #include <QTemporaryFile>
 
@@ -104,8 +106,71 @@ static bool isWebUrl(QUrl &url)
     if (!url.isValid()) {
         return false;
     }
-    const QString scheme = url.scheme();
+    const QString scheme = url.scheme().toLower();
     return scheme == QStringLiteral("http") || scheme == QStringLiteral("https") || scheme == QStringLiteral("mailto");
+}
+
+static bool isShareablePayload(const QUrl &url)
+{
+    if (!url.isValid()) {
+        return false;
+    }
+    if (url.isLocalFile()) {
+        return true;
+    }
+    if (url.isRelative()) {
+        return false;
+    }
+    QUrl copy = url;
+    return isWebUrl(copy);
+}
+
+static QUrl normalizedLocalFile(const QUrl &url)
+{
+    if (!url.isLocalFile()) {
+        return QUrl();
+    }
+
+    QFileInfo fileInfo(url.toLocalFile());
+    if (!fileInfo.exists() || !fileInfo.isFile()) {
+        return QUrl();
+    }
+
+    const QString canonicalPath = fileInfo.canonicalFilePath();
+    if (canonicalPath.isEmpty()) {
+        return QUrl();
+    }
+    return QUrl::fromLocalFile(canonicalPath);
+}
+
+static QString payloadKey(const QUrl &url)
+{
+    if (url.isLocalFile()) {
+        QFileInfo fileInfo(url.toLocalFile());
+        const QString path = fileInfo.canonicalFilePath().isEmpty() ? QDir::cleanPath(url.toLocalFile()) : fileInfo.canonicalFilePath();
+        return QStringLiteral("file:%1").arg(path);
+    }
+    if (url.isValid()) {
+        return QStringLiteral("url:%1").arg(url.toString(QUrl::FullyEncoded));
+    }
+    return QStringLiteral("invalid:%1").arg(url.toString());
+}
+
+static QUrl normalizedPayloadUrl(const QUrl &url)
+{
+    QUrl payloadUrl = url;
+    if (payloadUrl.isRelative()) {
+        const QString candidate = payloadUrl.toString(QUrl::FullyDecoded);
+        const QFileInfo fileInfo(candidate);
+        if (fileInfo.exists()) {
+            payloadUrl = QUrl::fromLocalFile(fileInfo.absoluteFilePath());
+        } else if (candidate.startsWith(QLatin1Char('/'))) {
+            payloadUrl = QUrl::fromLocalFile(QDir::cleanPath(candidate));
+        } else {
+            payloadUrl = QUrl();
+        }
+    }
+    return payloadUrl;
 }
 
 void SharePlugin::receivePacket(const NetworkPacket &np)
@@ -223,7 +288,7 @@ void SharePlugin::receivePacket(const NetworkPacket &np)
         notif->sendEvent();
 
     } else if (np.has(QStringLiteral("url"))) {
-        QUrl url = QUrl::fromEncoded(np.get<QByteArray>(QStringLiteral("url")));
+        QUrl url = QUrl::fromEncoded(np.get<QString>(QStringLiteral("url")).toUtf8());
         if (isWebUrl(url)) {
             auto *job = new KIO::OpenUrlJob(url);
             job->start();
@@ -257,33 +322,51 @@ void SharePlugin::openDestinationFolder()
 
 void SharePlugin::shareUrl(const QUrl &url, bool open)
 {
+    const QUrl payloadUrl = normalizedPayloadUrl(url);
+
     NetworkPacket packet(PACKET_TYPE_SHARE_REQUEST);
-    if (url.isLocalFile() && !url.isRelative()) {
-        QSharedPointer<QFile> ioFile(new QFile(url.toLocalFile()));
-        if (!ioFile->exists()) {
-            Daemon::instance()->reportError(i18n("Could not share file"), i18n("%1 does not exist", url.toLocalFile()));
+    if (payloadUrl.isLocalFile() && !payloadUrl.isRelative()) {
+        const QUrl localUrl = normalizedLocalFile(payloadUrl);
+        if (localUrl.isEmpty()) {
+            Daemon::instance()->reportError(i18n("Could not share file"), i18n("%1 does not exist or is not a file", payloadUrl.toLocalFile()));
             return;
         }
+
+        QSharedPointer<QFile> ioFile(new QFile(localUrl.toLocalFile()));
         QFileInfo info(*ioFile);
         if (!info.isReadable()) {
-            Daemon::instance()->reportError(i18n("Could not share file"), i18n("Permission denied: %1", url.toLocalFile()));
+            Daemon::instance()->reportError(i18n("Could not share file"), i18n("Permission denied: %1", payloadUrl.toLocalFile()));
             return;
         }
         packet.setPayload(ioFile, ioFile->size());
-        packet.set<QString>(QStringLiteral("filename"), QUrl(url).fileName());
+        packet.set<QString>(QStringLiteral("filename"), localUrl.fileName());
         packet.set<qint64>(QStringLiteral("creationTime"), info.birthTime().toMSecsSinceEpoch());
         packet.set<qint64>(QStringLiteral("lastModified"), info.lastModified().toMSecsSinceEpoch());
         packet.set<bool>(QStringLiteral("open"), open);
     } else {
-        packet.set<QString>(QStringLiteral("url"), url.toString());
+        if (!isShareablePayload(payloadUrl)) {
+            Daemon::instance()->reportError(i18n("Could not share"), i18n("Invalid or unsupported payload"));
+            return;
+        }
+        packet.set<QString>(QStringLiteral("url"), payloadUrl.toString(QUrl::FullyEncoded));
     }
     sendPacket(packet);
 }
 
 void SharePlugin::shareUrls(const QStringList &urls)
 {
-    for (const QString &url : urls) {
-        shareUrl(QUrl(url), false);
+    QSet<QString> payloads;
+    for (const QString &urlText : urls) {
+        if (urlText.isEmpty()) {
+            continue;
+        }
+        const QUrl url = normalizedPayloadUrl(QUrl(urlText, QUrl::StrictMode));
+
+        const QString key = payloadKey(url);
+        if (!payloads.contains(key)) {
+            payloads.insert(key);
+            shareUrl(url, false);
+        }
     }
 }
 

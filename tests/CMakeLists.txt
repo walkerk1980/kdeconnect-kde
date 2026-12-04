@@ -20,7 +20,13 @@ set(kdeconnect_libraries
 ecm_add_test(notificationstest.cpp LINK_LIBRARIES ${kdeconnect_libraries})
 ecm_add_test(pluginloadtest.cpp LINK_LIBRARIES ${kdeconnect_libraries})
 ecm_add_test(sendfiletest.cpp LINK_LIBRARIES ${kdeconnect_libraries})
-target_sources(sendfiletest PRIVATE testdevice.cpp)
+target_sources(sendfiletest PRIVATE
+    testdevice.cpp
+    ../plugins/share/shareplugin.cpp
+    ${CMAKE_BINARY_DIR}/plugins/share/plugin_share_debug.cpp
+)
+target_include_directories(sendfiletest PRIVATE ${CMAKE_BINARY_DIR}/plugins/share)
+target_link_libraries(sendfiletest KF6::Service)
 ecm_add_test(smshelpertest.cpp LINK_LIBRARIES ${kdeconnect_libraries})
 ecm_add_test(lanratelimittest.cpp LINK_LIBRARIES ${kdeconnect_libraries})
 ecm_add_test(lanipv6test.cpp LINK_LIBRARIES ${kdeconnect_libraries})
